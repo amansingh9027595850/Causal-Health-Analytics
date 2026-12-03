@@ -10,6 +10,7 @@ import {
   Trash2,
   Sliders,
   Info,
+  Lightbulb,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -30,6 +31,7 @@ import api, { getErrorMessage } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import StatTooltip from '../../components/ui/StatTooltip';
 import { TableSkeleton } from '../../components/ui/LoadingSkeleton';
+import { sanitizeConfounders, suggestVariableRoles } from '../../utils/variableAutoDetect';
 
 const METHOD_OPTIONS = [
   { id: 'psm', label: 'Propensity Score Matching (PSM)' },
@@ -39,6 +41,15 @@ const METHOD_OPTIONS = [
   { id: 'did', label: 'Difference-in-Differences (DiD)' },
   { id: 'causal_forest', label: 'Causal Forests (R-Learner)' },
 ];
+
+const METHOD_HINTS = {
+  psm: 'Pairs each treated patient with a similar untreated "twin" based on baseline health.',
+  iptw: 'Reweights patients so treated and control groups have matching baseline traits without dropping rows.',
+  regression_adjustment: 'Predicts what each patient’s outcome would look like with and without treatment.',
+  doubly_robust: 'Recommended default: combines weighting + outcome modeling as a double safety net.',
+  did: 'Best for Pre vs. Post data: compares how treated vs. untreated groups changed over time.',
+  causal_forest: 'Uses machine learning trees to find which patient subgroups benefit most or least.',
+};
 
 export default function CausalAnalysisPage() {
   const [searchParams] = useSearchParams();
@@ -75,12 +86,25 @@ export default function CausalAnalysisPage() {
 
   const applyDatasetDefaults = (ds) => {
     if (!ds) return;
-    setTreatmentVariable(ds.variableMapping?.treatmentVariable || '');
-    setOutcomeVariable(ds.variableMapping?.outcomeVariable || '');
-    setConfounders(ds.variableMapping?.confounders || []);
-    setTimeVariable(ds.variableMapping?.timeVariable || '');
-    setPatientIdColumn(ds.variableMapping?.patientIdColumn || '');
+    const roles = suggestVariableRoles(ds);
+    setTreatmentVariable(roles.treatmentVariable);
+    setOutcomeVariable(roles.outcomeVariable);
+    setConfounders(roles.confounders);
+    setTimeVariable(roles.timeVariable);
+    setPatientIdColumn(roles.patientIdColumn);
   };
+
+  useEffect(() => {
+    setConfounders((prev) => {
+      const cleaned = sanitizeConfounders(prev, {
+        treatmentVariable,
+        outcomeVariable,
+        patientIdColumn,
+        timeVariable,
+      });
+      return cleaned.length === prev.length ? prev : cleaned;
+    });
+  }, [treatmentVariable, outcomeVariable, patientIdColumn, timeVariable]);
 
   useEffect(() => {
     const loadAll = async () => {
@@ -125,7 +149,13 @@ export default function CausalAnalysisPage() {
     if (!treatmentVariable || !outcomeVariable) {
       return toast.error('Please select both Treatment and Outcome variables.');
     }
-    if (confounders.length === 0) {
+    const cleanConfounders = sanitizeConfounders(confounders, {
+      treatmentVariable,
+      outcomeVariable,
+      patientIdColumn,
+      timeVariable,
+    });
+    if (cleanConfounders.length === 0) {
       return toast.error('Select at least one confounding variable.');
     }
 
@@ -135,7 +165,7 @@ export default function CausalAnalysisPage() {
         datasetId,
         treatmentVariable,
         outcomeVariable,
-        confounders,
+        confounders: cleanConfounders,
         method,
         timeVariable: timeVariable || null,
         patientIdColumn: patientIdColumn || null,
@@ -283,15 +313,19 @@ export default function CausalAnalysisPage() {
                 </option>
               ))}
             </select>
+            <p className="text-[11px] text-teal-700 dark:text-teal-300 mt-1 leading-snug">
+              {METHOD_HINTS[method]}
+            </p>
           </div>
 
           {selectedDataset && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                    Treatment (Binary)
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
+                    Treatment (Yes/No)
                   </label>
+                  <p className="text-[10px] text-slate-400 mb-1">Intervention or drug (0/1)</p>
                   <select
                     value={treatmentVariable}
                     onChange={(e) => setTreatmentVariable(e.target.value)}
@@ -305,9 +339,10 @@ export default function CausalAnalysisPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
                     Outcome Variable
                   </label>
+                  <p className="text-[10px] text-slate-400 mb-1">Health metric to measure</p>
                   <select
                     value={outcomeVariable}
                     onChange={(e) => setOutcomeVariable(e.target.value)}
@@ -357,9 +392,12 @@ export default function CausalAnalysisPage() {
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
                   3. Confounding Variables ({confounders.length} selected)
                 </label>
+                <p className="text-[10px] text-slate-400 mb-1.5">
+                  Baseline patient traits (age, starting labs) to balance before comparing groups.
+                </p>
                 <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
                   {selectedDataset.columnNames
                     .filter((c) => c !== treatmentVariable && c !== outcomeVariable && c !== patientIdColumn && c !== timeVariable)
@@ -400,6 +438,7 @@ export default function CausalAnalysisPage() {
                   <option value={0.95}>95%</option>
                   <option value={0.99}>99%</option>
                 </select>
+                <p className="text-[10px] text-slate-400 mt-1">95% = standard certainty range</p>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">Missing Data</label>
@@ -411,6 +450,7 @@ export default function CausalAnalysisPage() {
                   <option value="drop">Complete Cases</option>
                   <option value="impute">Median/Mode Impute</option>
                 </select>
+                <p className="text-[10px] text-slate-400 mt-1">Drop blank rows vs. fill averages</p>
               </div>
             </div>
 
@@ -427,6 +467,7 @@ export default function CausalAnalysisPage() {
                     onChange={(e) => setParams({ ...params, caliper: Number(e.target.value) })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                   />
+                  <p className="text-[10px] text-slate-400 mt-1">Max difference allowed between twins</p>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-500 mb-1">Match Ratio (1:k)</label>
@@ -438,20 +479,24 @@ export default function CausalAnalysisPage() {
                     onChange={(e) => setParams({ ...params, ratio: Number(e.target.value) })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                   />
+                  <p className="text-[10px] text-slate-400 mt-1">Control matches per treated patient</p>
                 </div>
               </div>
             )}
 
             {method === 'iptw' && (
               <div className="grid grid-cols-2 gap-3">
-                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 pt-4">
-                  <input
-                    type="checkbox"
-                    checked={params.stabilized}
-                    onChange={(e) => setParams({ ...params, stabilized: e.target.checked })}
-                  />
-                  Stabilized Weights
-                </label>
+                <div>
+                  <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 pt-2">
+                    <input
+                      type="checkbox"
+                      checked={params.stabilized}
+                      onChange={(e) => setParams({ ...params, stabilized: e.target.checked })}
+                    />
+                    Stabilized Weights
+                  </label>
+                  <p className="text-[10px] text-slate-400 mt-1">Prevents extreme weight spikes</p>
+                </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-500 mb-1">Trim Quantile</label>
                   <input
@@ -463,6 +508,7 @@ export default function CausalAnalysisPage() {
                     onChange={(e) => setParams({ ...params, trimQuantile: Number(e.target.value) })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                   />
+                  <p className="text-[10px] text-slate-400 mt-1">Caps extreme outlier weights</p>
                 </div>
               </div>
             )}
@@ -479,6 +525,7 @@ export default function CausalAnalysisPage() {
                     onChange={(e) => setParams({ ...params, nFolds: Number(e.target.value) })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                   />
+                  <p className="text-[10px] text-slate-400 mt-1">Data splits to prevent overfitting</p>
                 </div>
                 {method === 'causal_forest' && (
                   <div>
@@ -492,6 +539,7 @@ export default function CausalAnalysisPage() {
                       onChange={(e) => setParams({ ...params, nTrees: Number(e.target.value) })}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                     />
+                    <p className="text-[10px] text-slate-400 mt-1">Decision trees in ensemble</p>
                   </div>
                 )}
               </div>
@@ -658,6 +706,39 @@ export default function CausalAnalysisPage() {
                 ))}
               </div>
 
+              {/* Plain-English Interpretation Box */}
+              {(ate?.available || att?.available) && (
+                <div className="p-4 sm:p-5 rounded-2xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 flex items-start gap-3">
+                  <Lightbulb className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                  <div className="text-xs sm:text-sm text-teal-950 dark:text-teal-100 leading-relaxed space-y-1">
+                    <div className="font-bold text-teal-800 dark:text-teal-300 uppercase text-xs">
+                      What Do These Results Mean? (Plain-English Summary)
+                    </div>
+                    <p>
+                      After adjusting for {activeAnalysis.confounders?.length || 0} baseline confounder(s),{' '}
+                      <strong>{activeAnalysis.treatmentVariable}</strong> is estimated to change{' '}
+                      <strong>{activeAnalysis.outcomeVariable}</strong> by{' '}
+                      <strong>
+                        {(ate?.available ? ate.estimate : att.estimate) > 0 ? '+' : ''}
+                        {Number(ate?.available ? ate.estimate : att.estimate).toFixed(3)}
+                      </strong>{' '}
+                      units on average (
+                      {(ate?.available ? ate.statSignificant : att.statSignificant)
+                        ? 'statistically significant — unlikely due to random chance'
+                        : 'not statistically significant at the chosen confidence level'}
+                      ).
+                      {res?.groupComparison?.before && (
+                        <>
+                          {' '}
+                          Before adjustment, the raw unadjusted group difference was{' '}
+                          <strong>{res.groupComparison.before.rawDifference}</strong>.
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Assumption & Diagnostic Warnings */}
               {res?.warnings?.length > 0 && (
                 <div className="p-4 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-1.5">
@@ -675,9 +756,12 @@ export default function CausalAnalysisPage() {
               {/* Before vs After Comparison + Propensity Score Distribution */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     Before vs. After Adjustment (Mean Outcome)
                   </h3>
+                  <p className="text-[11px] text-slate-500 mb-3">
+                    Compares average outcome between Treated &amp; Control groups before vs. after removing confounding bias.
+                  </p>
                   <div className="h-60">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={groupChartData}>
@@ -695,7 +779,7 @@ export default function CausalAnalysisPage() {
 
                 {res?.propensityDiagnostics?.distributionBefore ? (
                   <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-                    <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center justify-between">
                       <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                         <StatTooltip term="PROPENSITY" label="Propensity Score Distribution (%)" />
                       </h3>
@@ -703,6 +787,9 @@ export default function CausalAnalysisPage() {
                         AUC = {res.propensityDiagnostics.auc}
                       </span>
                     </div>
+                    <p className="text-[11px] text-slate-500 mb-3">
+                      Shows how well Treated &amp; Control patients overlap in treatment likelihood (more overlap = fairer comparison).
+                    </p>
                     <div className="h-60">
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={res.propensityDiagnostics.distributionBefore}>
@@ -769,7 +856,8 @@ export default function CausalAnalysisPage() {
                         <StatTooltip term="SMD" label="Covariate Balance (Absolute Standardized Mean Difference)" />
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Max |SMD| Before: {res.covariateBalance.maxAbsSmdBefore}
+                        Shorter bars mean fairer balance between groups (target &lt; 0.10 dashed line). Max |SMD| Before:{' '}
+                        {res.covariateBalance.maxAbsSmdBefore}
                         {res.covariateBalance.maxAbsSmdAfter !== null &&
                           ` → After: ${res.covariateBalance.maxAbsSmdAfter} (${res.covariateBalance.balancedCountAfter}/${res.covariateBalance.totalCovariates} balanced < 0.10)`}
                       </p>

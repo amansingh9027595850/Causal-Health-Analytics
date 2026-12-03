@@ -17,6 +17,7 @@ import {
 import api, { getErrorMessage } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { TableSkeleton } from '../../components/ui/LoadingSkeleton';
+import { sanitizeConfounders, suggestVariableRoles } from '../../utils/variableAutoDetect';
 
 export default function DatasetsPage() {
   const toast = useToast();
@@ -83,13 +84,7 @@ export default function DatasetsPage() {
     setRowSearch('');
     setFilterCol('');
     setFilterVal('');
-    setMapping({
-      treatmentVariable: ds.variableMapping?.treatmentVariable || '',
-      outcomeVariable: ds.variableMapping?.outcomeVariable || '',
-      confounders: ds.variableMapping?.confounders || [],
-      patientIdColumn: ds.variableMapping?.patientIdColumn || '',
-      timeVariable: ds.variableMapping?.timeVariable || '',
-    });
+    setMapping(suggestVariableRoles(ds));
   };
 
   useEffect(() => {
@@ -157,7 +152,11 @@ export default function DatasetsPage() {
     if (!selected) return;
     setSavingMapping(true);
     try {
-      const res = await api.put(`/datasets/${selected._id}/variables`, mapping);
+      const cleanMapping = {
+        ...mapping,
+        confounders: sanitizeConfounders(mapping.confounders, mapping),
+      };
+      const res = await api.put(`/datasets/${selected._id}/variables`, cleanMapping);
       toast.success(res.data.message);
       setSelected(res.data.dataset);
       setDatasets((prev) => prev.map((d) => (d._id === res.data.dataset._id ? res.data.dataset : d)));
