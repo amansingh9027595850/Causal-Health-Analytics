@@ -30,15 +30,29 @@ app.use(
 
 const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
   .split(',')
-  .map((o) => o.trim());
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const defaultVercelOrigins = [
+  'https://frontend-six-kappa-6h9cruaoew.vercel.app',
+  'http://localhost:5173',
+];
 
 app.use(
   cors({
     origin: (origin, cb) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin) return cb(null, true);
+      const cleanOrigin = origin.replace(/\/+$/, '');
+      const isAllowed =
+        allowedOrigins.includes(cleanOrigin) ||
+        defaultVercelOrigins.includes(cleanOrigin) ||
+        /^https:\/\/frontend-[a-z0-9-]+\.vercel\.app$/i.test(cleanOrigin);
+      if (isAllowed) {
         return cb(null, true);
       }
-      return cb(new Error('Not allowed by CORS policy'));
+      const err = new Error(`Origin ${origin} is not allowed by CORS policy`);
+      err.statusCode = 403;
+      return cb(err);
     },
     credentials: true,
   })
