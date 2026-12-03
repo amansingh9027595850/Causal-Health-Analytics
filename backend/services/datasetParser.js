@@ -1,17 +1,8 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-/**
- * Parse a CSV or Excel dataset file into an array of row objects for previews and filtering.
- */
-const readDatasetRows = (filePath) => {
-  if (!fs.existsSync(filePath)) {
-    const err = new Error('Dataset file could not be located in storage.');
-    err.statusCode = 404;
-    throw err;
-  }
-
-  const workbook = XLSX.readFile(filePath, { cellDates: true });
+const readDatasetRowsFromBuffer = (buffer) => {
+  const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
   const firstSheet = workbook.SheetNames[0];
   if (!firstSheet) {
     return { columns: [], rows: [] };
@@ -24,10 +15,19 @@ const readDatasetRows = (filePath) => {
 };
 
 /**
- * Fallback profiler in Node if the Python microservice is offline during upload.
+ * Parse a CSV or Excel dataset file into an array of row objects for previews and filtering.
  */
-const computeBasicProfileInNode = (filePath) => {
-  const { columns, rows } = readDatasetRows(filePath);
+const readDatasetRows = (filePath) => {
+  if (!fs.existsSync(filePath)) {
+    const err = new Error('Dataset file could not be located in storage.');
+    err.statusCode = 404;
+    throw err;
+  }
+  return readDatasetRowsFromBuffer(fs.readFileSync(filePath));
+};
+
+const computeBasicProfileFromBuffer = (buffer) => {
+  const { columns, rows } = readDatasetRowsFromBuffer(buffer);
   const recordCount = rows.length;
   let totalMissingCells = 0;
 
@@ -96,4 +96,18 @@ const computeBasicProfileInNode = (filePath) => {
   };
 };
 
-module.exports = { readDatasetRows, computeBasicProfileInNode };
+const computeBasicProfileInNode = (filePath) => {
+  if (!fs.existsSync(filePath)) {
+    const err = new Error('Dataset file could not be located in storage.');
+    err.statusCode = 404;
+    throw err;
+  }
+  return computeBasicProfileFromBuffer(fs.readFileSync(filePath));
+};
+
+module.exports = {
+  readDatasetRows,
+  readDatasetRowsFromBuffer,
+  computeBasicProfileInNode,
+  computeBasicProfileFromBuffer,
+};

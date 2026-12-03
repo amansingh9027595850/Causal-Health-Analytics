@@ -3,8 +3,14 @@ const path = require('path');
 const XLSX = require('xlsx');
 const Dataset = require('../models/Dataset');
 const Analysis = require('../models/Analysis');
-const { profileDatasetRemote } = require('../services/analysisClient');
-const { readDatasetRows, computeBasicProfileInNode } = require('../services/datasetParser');
+const { profileDatasetRemote, isRemoteAnalysisService } = require('../services/analysisClient');
+const { readDatasetRowsFromBuffer, computeBasicProfileFromBuffer } = require('../services/datasetParser');
+const {
+  shouldUseGridFS,
+  saveBufferToGridFS,
+  readDatasetBuffer,
+  deleteDatasetStorage,
+} = require('../services/fileStorage');
 const { ensureSampleDatasetsForUser } = require('../utils/seedData');
 const { logActivity } = require('../utils/activityLogger');
 
@@ -31,16 +37,37 @@ exports.uploadDataset = async (req, res, next) => {
       ext = 'xlsx';
     }
 
+    const fileBuffer = fs.readFileSync(filePath);
+
     let profile;
     try {
-      profile = await profileDatasetRemote(filePath, ext);
+      const useRemotePayload = isRemoteAnalysisService() || shouldUseGridFS();
+      profile = await profileDatasetRemote({
+        filePath: useRemotePayload ? null : filePath,
+        fileType: ext,
+        fileContentBase64: useRemotePayload ? fileBuffer.toString('base64') : null,
+      });
     } catch {
-      profile = computeBasicProfileInNode(filePath);
+      profile = computeBasicProfileFromBuffer(fileBuffer);
     }
 
     if (!profile || profile.recordCount === 0 || profile.columnCount === 0) {
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
       return res.status(400).json({ success: false, message: 'Uploaded file contains no valid tabular data.' });
+    }
+
+    let storageType = 'local';
+    let gridfsFileId = null;
+    let storageReference = filePath;
+
+    if (shouldUseGridFS()) {
+      gridfsFileId = await saveBufferToGridFS(fileBuffer, req.file.originalname, {
+        userId: req.user._id.toString(),
+        fileType: ext,
+      });
+      storageType = 'gridfs';
+      storageReference = `gridfs://${gridfsFileId.toString()}`;
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     }
 
     const dataset = await Dataset.create({
@@ -49,13 +76,15 @@ exports.uploadDataset = async (req, res, next) => {
       description,
       fileName: req.file.originalname,
       fileType: ext,
-      fileSize: req.file.size,
+      fileSize: fileBuffer.length,
       columnNames: profile.columnNames,
       columnProfiles: profile.columns,
       recordCount: profile.recordCount,
       totalMissingCells: profile.totalMissingCells || 0,
       completenessPct: profile.completenessPct ?? 100,
-      storageReference: filePath,
+      storageReference,
+      storageType,
+      gridfsFileId,
       isSample: false,
     });
 
@@ -109,7 +138,13 @@ exports.loadSampleDatasets = async (req, res, next) => {
     // Try refreshing profiles via Python microservice if running
     for (const ds of samples) {
       try {
-        const deepProfile = await profileDatasetRemote(ds.storageReference, ds.fileType);
+        const useRemote = isRemoteAnalysisService() || ds.storageType === 'gridfs';
+        const buf = useRemote ? await readDatasetBuffer(ds) : null;
+        const deepProfile = await profileDatasetRemote({
+          filePath: useRemote ? null : ds.storageReference,
+          fileType: ds.fileType,
+          fileContentBase64: buf ? buf.toString('base64') : null,
+        });
         ds.columnNames = deepProfile.columnNames;
         ds.columnProfiles = deepProfile.columns;
         ds.recordCount = deepProfile.recordCount;
@@ -171,7 +206,8 @@ exports.previewDataset = async (req, res, next) => {
     const filterCol = (req.query.filterCol || '').trim();
     const filterVal = (req.query.filterVal || '').trim().toLowerCase();
 
-    const { columns, rows } = readDatasetRows(dataset.storageReference);
+    const buffer = await readDatasetBuffer(dataset);
+    const { columns, rows } = readDatasetRowsFromBuffer(buffer);
 
     let filtered = rows;
     if (filterCol && filterVal !== '') {
@@ -244,11 +280,9 @@ exports.downloadDataset = async (req, res, next) => {
     if (!canAccessDataset(dataset, req.user)) {
       return res.status(403).json({ success: false, message: 'Unauthorized access to this dataset.' });
     }
-    if (!fs.existsSync(dataset.storageReference)) {
-      return res.status(404).json({ success: false, message: 'Dataset file missing from storage.' });
-    }
-
-    res.download(dataset.storageReference, dataset.fileName);
+    const buffer = await readDatasetBuffer(dataset);
+    res.setHeader('Content-Disposition', `attachment; filename="${dataset.fileName}"`);
+    res.send(buffer);
   } catch (err) {
     next(err);
   }
@@ -264,11 +298,7 @@ exports.deleteDataset = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Unauthorized access to delete this dataset.' });
     }
 
-    const sampleRoot = path.resolve(__dirname, '..', 'sample_data');
-    const resolvedStorage = path.resolve(dataset.storageReference);
-    if (!dataset.isSample && !resolvedStorage.startsWith(sampleRoot) && fs.existsSync(resolvedStorage)) {
-      fs.unlinkSync(resolvedStorage);
-    }
+    await deleteDatasetStorage(dataset);
 
     await Analysis.deleteMany({ datasetId: dataset._id });
     await Dataset.deleteOne({ _id: dataset._id });

@@ -20,13 +20,15 @@ app = FastAPI(
 
 
 class ProfileRequest(BaseModel):
-    filePath: str
+    filePath: Optional[str] = None
     fileType: Optional[str] = None
+    fileContentBase64: Optional[str] = None
 
 
 class AnalyzeRequest(BaseModel):
-    filePath: str
+    filePath: Optional[str] = None
     fileType: Optional[str] = None
+    fileContentBase64: Optional[str] = None
     treatmentVariable: str
     outcomeVariable: str
     confounders: List[str]
@@ -40,6 +42,11 @@ class ReportRequest(BaseModel):
     analysis: Dict[str, Any]
 
 
+@app.get("/")
+def root():
+    return {"status": "ok", "service": "causal-analysis-service", "health": "/health", "docs": "/docs"}
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "causal-analysis-service"}
@@ -48,7 +55,7 @@ def health():
 @app.post("/profile")
 def profile_dataset(req: ProfileRequest):
     try:
-        table = load_table(req.filePath, req.fileType)
+        table = load_table(req.filePath, req.fileType, req.fileContentBase64)
         profile = profile_dataframe(table)
         return {"success": True, "profile": profile}
     except FileNotFoundError as exc:
@@ -62,7 +69,7 @@ def profile_dataset(req: ProfileRequest):
 @app.post("/analyze")
 def run_analysis(req: AnalyzeRequest):
     try:
-        table = load_table(req.filePath, req.fileType)
+        table = load_table(req.filePath, req.fileType, req.fileContentBase64)
         params = req.parameters or {}
         missing_strategy = params.get("missingStrategy", "drop")
         ci_level = float(params.get("ciLevel", 0.95))

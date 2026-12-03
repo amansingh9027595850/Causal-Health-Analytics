@@ -1,6 +1,11 @@
 const Dataset = require('../models/Dataset');
 const Analysis = require('../models/Analysis');
-const { runCausalAnalysisRemote, fetchReportBuffer } = require('../services/analysisClient');
+const {
+  runCausalAnalysisRemote,
+  fetchReportBuffer,
+  isRemoteAnalysisService,
+} = require('../services/analysisClient');
+const { readDatasetBuffer } = require('../services/fileStorage');
 const { logActivity } = require('../utils/activityLogger');
 
 const canAccess = (doc, user) => doc.userId.toString() === user._id.toString() || user.role === 'admin';
@@ -27,9 +32,13 @@ exports.runAnalysis = async (req, res, next) => {
     }
 
     const start = Date.now();
+    const useRemote = isRemoteAnalysisService() || dataset.storageType === 'gridfs';
+    const fileBuffer = useRemote ? await readDatasetBuffer(dataset) : null;
+
     const results = await runCausalAnalysisRemote({
-      filePath: dataset.storageReference,
+      filePath: useRemote ? null : dataset.storageReference,
       fileType: dataset.fileType,
+      fileContentBase64: fileBuffer ? fileBuffer.toString('base64') : null,
       treatmentVariable,
       outcomeVariable,
       confounders,

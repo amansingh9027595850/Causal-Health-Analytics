@@ -1,4 +1,6 @@
+import base64
 import csv
+import io
 import os
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
@@ -29,26 +31,38 @@ def _try_float(val: Any) -> Optional[float]:
         return None
 
 
-def load_table(file_path: str, file_type: Optional[str] = None) -> Dict[str, Any]:
-    """Load CSV or Excel (.xlsx) into column-oriented lists without pandas."""
-    if not os.path.exists(file_path):
-        raise FileNotFoundError(f"Dataset file not found at path: {file_path}")
+def load_table(
+    file_path: Optional[str] = None,
+    file_type: Optional[str] = None,
+    file_content_base64: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Load CSV or Excel (.xlsx) from disk path or base64 payload without pandas."""
+    raw_bytes: Optional[bytes] = None
+    if file_content_base64:
+        raw_bytes = base64.b64decode(file_content_base64)
+    elif file_path:
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Dataset file not found at path: {file_path}")
+        with open(file_path, "rb") as bf:
+            raw_bytes = bf.read()
+    else:
+        raise ValueError("Either filePath or fileContentBase64 must be provided.")
 
-    ext = (file_type or os.path.splitext(file_path)[1].lstrip(".")).lower()
+    ext = (file_type or (os.path.splitext(file_path)[1].lstrip(".") if file_path else "csv")).lower()
     rows: List[Dict[str, Any]] = []
     columns: List[str] = []
 
     if ext == "csv":
-        with open(file_path, "r", encoding="utf-8-sig", newline="") as f:
-            reader = csv.DictReader(f)
-            if not reader.fieldnames:
-                raise ValueError("The uploaded CSV dataset contains no header columns.")
-            columns = [str(c).strip() for c in reader.fieldnames]
-            for raw_row in reader:
-                cleaned = {str(k).strip(): v for k, v in raw_row.items() if k is not None}
-                rows.append(cleaned)
+        text_stream = io.StringIO(raw_bytes.decode("utf-8-sig"))
+        reader = csv.DictReader(text_stream)
+        if not reader.fieldnames:
+            raise ValueError("The uploaded CSV dataset contains no header columns.")
+        columns = [str(c).strip() for c in reader.fieldnames]
+        for raw_row in reader:
+            cleaned = {str(k).strip(): v for k, v in raw_row.items() if k is not None}
+            rows.append(cleaned)
     elif ext == "xlsx":
-        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
         ws = wb.active
         row_iter = ws.iter_rows(values_only=True)
         header = next(row_iter, None)

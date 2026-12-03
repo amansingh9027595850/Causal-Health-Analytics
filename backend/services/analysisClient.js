@@ -6,6 +6,11 @@ const analysisClient = axios.create({
   timeout: 120000,
 });
 
+const isRemoteAnalysisService = () => {
+  const url = getBaseUrl();
+  return !url.includes('127.0.0.1') && !url.includes('localhost');
+};
+
 const extractServiceError = (err) => {
   if (err.response && err.response.data) {
     const detail = err.response.data.detail || err.response.data.message;
@@ -16,15 +21,19 @@ const extractServiceError = (err) => {
     }
   }
   const error = new Error(
-    'Statistical analysis microservice is unavailable. Please ensure the Python analysis-service is running on port 8000.'
+    `Statistical analysis microservice is unavailable (${getBaseUrl()}). Ensure the Python analysis-service is running and ANALYSIS_SERVICE_URL is configured.`
   );
   error.statusCode = 503;
   return error;
 };
 
-const profileDatasetRemote = async (filePath, fileType) => {
+const profileDatasetRemote = async ({ filePath = null, fileType, fileContentBase64 = null }) => {
   try {
-    const res = await analysisClient.post(`${getBaseUrl()}/profile`, { filePath, fileType });
+    const res = await analysisClient.post(`${getBaseUrl()}/profile`, {
+      filePath,
+      fileType,
+      fileContentBase64,
+    });
     return res.data.profile;
   } catch (err) {
     throw extractServiceError(err);
@@ -68,4 +77,5 @@ module.exports = {
   runCausalAnalysisRemote,
   fetchReportBuffer,
   checkAnalysisHealth,
+  isRemoteAnalysisService,
 };

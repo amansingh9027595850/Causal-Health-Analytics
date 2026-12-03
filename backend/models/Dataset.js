@@ -63,6 +63,24 @@ const datasetSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    storageType: {
+      type: String,
+      enum: ['local', 'gridfs'],
+      default: 'local',
+    },
+    gridfsFileId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
+    storageType: {
+      type: String,
+      enum: ['local', 'gridfs'],
+      default: 'local',
+    },
+    gridfsFileId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
     variableMapping: {
       treatmentVariable: { type: String, default: '' },
       outcomeVariable: { type: String, default: '' },

@@ -7,6 +7,7 @@ const ActivityLog = require('../models/ActivityLog');
 const ResearchResource = require('../models/ResearchResource');
 const SystemSetting = require('../models/SystemSetting');
 const { checkAnalysisHealth } = require('../services/analysisClient');
+const { deleteDatasetStorage } = require('../services/fileStorage');
 const { ensureSampleDatasetsForUser } = require('../utils/seedData');
 const { logActivity } = require('../utils/activityLogger');
 
@@ -149,12 +150,8 @@ exports.deleteUser = async (req, res, next) => {
     }
 
     const userDatasets = await Dataset.find({ userId: target._id });
-    const sampleRoot = path.resolve(__dirname, '..', 'sample_data');
     for (const ds of userDatasets) {
-      const resolved = path.resolve(ds.storageReference);
-      if (!ds.isSample && !resolved.startsWith(sampleRoot) && fs.existsSync(resolved)) {
-        fs.unlinkSync(resolved);
-      }
+      await deleteDatasetStorage(ds);
     }
 
     await Promise.all([
@@ -202,11 +199,7 @@ exports.deleteDatasetAdmin = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Dataset not found.' });
     }
 
-    const sampleRoot = path.resolve(__dirname, '..', 'sample_data');
-    const resolved = path.resolve(dataset.storageReference);
-    if (!dataset.isSample && !resolved.startsWith(sampleRoot) && fs.existsSync(resolved)) {
-      fs.unlinkSync(resolved);
-    }
+    await deleteDatasetStorage(dataset);
 
     await Analysis.deleteMany({ datasetId: dataset._id });
     await Dataset.deleteOne({ _id: dataset._id });
