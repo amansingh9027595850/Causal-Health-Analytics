@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const Dataset = require('../models/Dataset');
@@ -29,11 +30,23 @@ const randNormal = (rng, mean = 0, std = 1) => {
 const sigmoid = (z) => 1 / (1 + Math.exp(-z));
 
 const ensureSampleCsvFiles = () => {
-  if (!fs.existsSync(sampleDir)) {
-    fs.mkdirSync(sampleDir, { recursive: true });
+  let targetDir = sampleDir;
+  try {
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+    fs.accessSync(targetDir, fs.constants.W_OK);
+  } catch {
+    // Fallback to /tmp on read-only serverless filesystems when sample files are not bundled
+    if (!fs.existsSync(path.join(sampleDir, 'synthetic_statin_cardiovascular_cohort.csv'))) {
+      targetDir = path.join(os.tmpdir(), 'causalhealth_sample_data');
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+    }
   }
 
-  const statinPath = path.join(sampleDir, 'synthetic_statin_cardiovascular_cohort.csv');
+  const statinPath = path.join(targetDir, 'synthetic_statin_cardiovascular_cohort.csv');
   if (!fs.existsSync(statinPath)) {
     const rng = makeRng(1042);
     const lines = [
@@ -92,7 +105,7 @@ const ensureSampleCsvFiles = () => {
     fs.writeFileSync(statinPath, lines.join('\n'), 'utf8');
   }
 
-  const didPath = path.join(sampleDir, 'synthetic_diabetes_care_did_cohort.csv');
+  const didPath = path.join(targetDir, 'synthetic_diabetes_care_did_cohort.csv');
   if (!fs.existsSync(didPath)) {
     const rng = makeRng(3089);
     const lines = [

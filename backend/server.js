@@ -50,6 +50,35 @@ app.use(cookieParser());
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 app.use('/api', apiLimiter);
 
+let initPromise = null;
+const ensureInitialized = async (_req, _res, next) => {
+  try {
+    if (!initPromise) {
+      initPromise = (async () => {
+        await connectDB();
+        await seedPlatformDefaults();
+      })().catch((err) => {
+        initPromise = null;
+        throw err;
+      });
+    }
+    await initPromise;
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
+
+app.get('/', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'causalhealth-backend',
+    healthEndpoint: '/api/health',
+  });
+});
+
+app.use('/api', ensureInitialized);
+
 app.get('/api/health', async (_req, res) => {
   const py = await checkAnalysisHealth();
   res.json({
